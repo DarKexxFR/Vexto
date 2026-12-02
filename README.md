@@ -52,13 +52,14 @@ Appliquez les migrations `supabase/migrations/0001` → `0007` (éditeur SQL de
 Supabase, ou `npx supabase db push`). La **0006** corrige des failles importantes
 (voir *Sécurité*) ; la **0007** prépare les tracés officiels IDFM.
 
-### 2. Horaires temps réel (Île-de-France et SNCF)
+### 2. Horaires temps réel (Île-de-France, Dijon et SNCF)
 
 La fonction `supabase/functions/transit` choisit la source selon le lieu :
 
 | Zone | Source | Secret Supabase | Clé gratuite |
 | --- | --- | --- | --- |
 | Île-de-France (RATP, RER, Transilien, bus…) | IDFM PRIM | `PRIM_API_KEY` | [prim.iledefrance-mobilites.fr](https://prim.iledefrance-mobilites.fr) › s'abonner à « Calculateur IDFM – Accès générique (v2) » › Mes clés d'API |
+| Dijon Métropole (Divia bus & tram) | Données ouvertes officielles : arrêts et lignes importés (GTFS), passages et alertes lus en direct (GTFS-RT) | — (aucune clé) | voir « Réseaux locaux » ci-dessous |
 | Reste de la France, trajets entre villes (TER, TGV, Intercités…) | API SNCF | `SNCF_API_KEY` | [numerique.sncf.com › API](https://numerique.sncf.com/startup/api/) |
 
 Un trajet dont le départ et l'arrivée sont en Île-de-France utilise PRIM ;
@@ -77,6 +78,33 @@ cache pour ménager les quotas. Variables optionnelles : `PRIM_NAVITIA_BASE`,
 
 Tant que la fonction n'est pas déployée, l'app l'indique et estime la durée en
 transports.
+
+#### Réseaux locaux en données ouvertes (Divia, Dijon)
+
+Les réseaux publient leurs horaires (GTFS) et leur temps réel (GTFS-RT) sur
+[transport.data.gouv.fr](https://transport.data.gouv.fr), gratuitement. Vexto
+les lit **à la source** : prochains passages à la seconde près, retards et
+perturbations du réseau.
+
+1. Appliquez la migration `0008_gtfs_networks.sql`.
+2. Importez les arrêts et lignes (à refaire quand le réseau change ses horaires,
+   en général quelques fois par an) :
+
+   ```bash
+   node scripts/import-gtfs.mjs --network=divia
+   # → supabase/seed/gtfs_divia.sql à exécuter dans l'éditeur SQL
+   # ou : SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… node scripts/import-gtfs.mjs --network=divia --upload
+   ```
+
+   Les lignes de **tram** rejoignent aussi l'anti-triche (`--anticheat=tram,bus`
+   pour y ajouter les bus, avec le même compromis que pour l'Île-de-France).
+3. Redéployez la fonction `transit`. Flux temps réel par défaut :
+   `proxy.transport.data.gouv.fr/resource/divia-dijon-gtfs-rt-trip-update`
+   (variables optionnelles `DIVIA_GTFS_RT_URL`, `DIVIA_GTFS_RT_ALERTS_URL`).
+
+Autour de Dijon, l'onglet Horaires bascule automatiquement sur Divia. Les
+itinéraires restent calculés par l'API SNCF pour l'instant. Données
+DiviaMobilités / Dijon Métropole sous licence ODbL.
 
 > Anti-triche : les tracés officiels importés (étape 3) ne couvrent que
 > l'Île-de-France ; un trajet en transports ailleurs est refusé tant que ses
@@ -128,7 +156,7 @@ Ajoutez vos offres dans la table `rewards` (`brand_name`, `title`, `voucher_code
 - Les clients ne peuvent plus modifier leurs points / trajets, lire les emails des
   autres, voir les codes promo sans les payer, ni s'ajouter des amis sans
   consentement. Échanges de récompenses atomiques (`redeem_reward`).
-- Tests : `supabase/tests/run.sh` rejoue 39 scénarios d'attaque sur une base
+- Tests : `supabase/tests/run.sh` rejoue les scénarios d'attaque, l'anti-triche IDFM et l'import Divia sur une base
   Postgres+PostGIS **jetable** (voir l'en-tête du script).
 
 ## Logique métier (ADEME)

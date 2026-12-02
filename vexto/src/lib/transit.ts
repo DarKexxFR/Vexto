@@ -35,13 +35,14 @@ import { isRegion, regionAt, tagId, untagId, type TransitRegion } from "@/domain
 import { isDeviceOffline } from "@/lib/online";
 import { supabase } from "@/lib/supabase";
 
-export type TransitErrorCode = "unreachable" | "not_deployed" | "key_missing" | "unauthorized" | "quota" | "network" | "unknown";
+export type TransitErrorCode = "not_imported" | "unreachable" | "not_deployed" | "key_missing" | "unauthorized" | "quota" | "network" | "unknown";
 
 export { regionAt, tagId, untagId, type TransitRegion };
 
 const REGION_INFO: Record<TransitRegion, { name: string; secret: string; site: string }> = {
   idfm: { name: "Île-de-France Mobilités (PRIM)", secret: "PRIM_API_KEY", site: "prim.iledefrance-mobilites.fr" },
   sncf: { name: "SNCF", secret: "SNCF_API_KEY", site: "numerique.sncf.com" },
+  divia: { name: "Divia", secret: "", site: "transport.data.gouv.fr" },
 };
 
 export class TransitError extends Error {
@@ -71,6 +72,8 @@ const MESSAGES: Record<TransitErrorCode, string> = {
   unauthorized: "La clé PRIM a été refusée par Île-de-France Mobilités. Vérifiez-la sur prim.iledefrance-mobilites.fr.",
   quota: "Quota de requêtes PRIM atteint pour le moment. Réessayez dans quelques minutes.",
   network: "Pas de connexion internet. Réessayez dans un instant.",
+  not_imported:
+    "Réseau Divia pas encore importé : appliquez la migration 0008 puis lancez « node scripts/import-gtfs.mjs --network=divia » (voir README).",
   unreachable:
     "Le service d'horaires ne répond pas. Le plus souvent, la fonction Supabase « transit » n'est pas encore déployée (voir README, étape 2).",
   unknown: "Service d'horaires momentanément indisponible.",
@@ -83,7 +86,7 @@ export function transitErrorMessage(e: unknown): string {
 
 /** True when the feature itself is not configured (vs. a transient failure). */
 export function isTransitSetupError(e: unknown): boolean {
-  return e instanceof TransitError && (e.code === "not_deployed" || e.code === "unreachable" || e.code === "key_missing" || e.code === "unauthorized");
+  return e instanceof TransitError && (e.code === "not_deployed" || e.code === "unreachable" || e.code === "not_imported" || e.code === "key_missing" || e.code === "unauthorized");
 }
 
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {
@@ -101,6 +104,7 @@ async function invoke<T>(body: Record<string, unknown>): Promise<T> {
     }
     const region = isRegion(payload?.region) ? payload.region : "idfm";
     if (payload?.error === "prim_key_missing") throw new TransitError("key_missing", undefined, region);
+    if (payload?.error === "network_not_imported") throw new TransitError("not_imported", undefined, region);
     if (payload?.error === "prim_unauthorized") throw new TransitError("unauthorized", undefined, region);
     if (status === 429 || payload?.error === "prim_quota") throw new TransitError("quota", undefined, region);
     if (status === 404) throw new TransitError("not_deployed");
