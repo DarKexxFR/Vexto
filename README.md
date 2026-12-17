@@ -19,6 +19,7 @@ amis, échanger ses crédits contre des récompenses… et faire pousser sa for�
 | 🏠 **Mon trajet quotidien** | Sur l'accueil, Maison → Travail (ou l'inverse selon l'heure) : « Partez dans 6 min », lignes, arrivée et alertes, en temps réel. |
 | 🎯 **Défis de la semaine** | Trois objectifs qui changent chaque lundi (3 trajets à vélo, 20 km sans voiture, actif 4 jours…) avec leur progression. |
 | 🗓️ **Mon bilan du mois** | CO₂ évité, comparaison au mois précédent, modes, meilleure journée, équivalences, à partager. |
+| 👤 **Mode invité** | « Continuer sans compte » : l'app marche tout de suite, sans email. L'invité ajoute plus tard un email ou Google à son compte et garde trajets, points et forêt ; seuls les bons de réduction demandent un compte. |
 | 🌐 **Site web / PWA** | La même app dans le navigateur, installable sur l'écran d'accueil, déployée automatiquement sur GitHub Pages. |
 
 ## Stack
@@ -51,6 +52,15 @@ planter ; sans token Mapbox, la carte et la recherche d'adresse sont désactivé
 Appliquez les migrations `supabase/migrations/0001` → `0007` (éditeur SQL de
 Supabase, ou `npx supabase db push`). La **0006** corrige des failles importantes
 (voir *Sécurité*) ; la **0007** prépare les tracés officiels IDFM.
+
+### 1 bis. Mode invité (connexion sans compte)
+
+1. Appliquez la migration `0009_guest_mode.sql` (les invités ne peuvent pas échanger de bons).
+2. Supabase › **Authentication › Sign In / Providers** : activez **Allow anonymous sign-ins**.
+3. (Optionnel, pour « Continuer avec Google » depuis un compte invité) Supabase ›
+   **Authentication › Sign In / Providers** : activez **Allow manual linking**.
+
+Sans l'étape 2, le bouton « Continuer sans compte » affiche comment l'activer.
 
 ### 2. Horaires temps réel (Île-de-France, Dijon et SNCF)
 

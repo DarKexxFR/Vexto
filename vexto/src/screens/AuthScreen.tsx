@@ -20,6 +20,7 @@ import {
   authErrorMessage,
   requestPasswordReset,
   signIn,
+  signInAsGuest,
   signInWithProvider,
   signUp,
 } from "@/lib/auth";
@@ -156,6 +157,21 @@ export function AuthScreen() {
       setInfo("Si un compte existe, un lien de réinitialisation vient d'être envoyé.");
     } catch (e) {
       setError(authErrorMessage(e));
+    }
+  };
+
+  const [guestLoading, setGuestLoading] = useState(false);
+  const handleGuest = async () => {
+    if (busy || guestLoading) return;
+    setGuestLoading(true);
+    setError(null);
+    setInfo(null);
+    try {
+      await signInAsGuest();
+    } catch (e) {
+      setError(authErrorMessage(e));
+    } finally {
+      setGuestLoading(false);
     }
   };
 
@@ -338,6 +354,29 @@ export function AuthScreen() {
                 {isSignup ? "Se connecter" : "Créer un compte"}
               </Text>
             </View>
+
+            <Pressable
+              onPress={() => void handleGuest()}
+              disabled={busy || guestLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Continuer sans compte"
+              className="mt-6 items-center rounded-2xl border border-dashed border-line px-4 py-3.5 active:opacity-70"
+            >
+              {guestLoading ? (
+                <ActivityIndicator color={colors.leaf} />
+              ) : (
+                <>
+                  <View className="flex-row items-center gap-2">
+                    <Icon name="walk-outline" size={18} color={colors.forest} />
+                    <Text className="text-base font-bold text-forest">Continuer sans compte</Text>
+                  </View>
+                  <Text className="mt-1 text-center text-xs text-muted">
+                    Tout fonctionne tout de suite. Créez un compte plus tard pour retrouver vos points partout et
+                    échanger vos récompenses.
+                  </Text>
+                </>
+              )}
+            </Pressable>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

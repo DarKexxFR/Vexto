@@ -110,6 +110,56 @@ export async function signInWithProvider(provider: Provider): Promise<void> {
   }
 }
 
+/**
+ * Guest mode: an anonymous Supabase account (no email). Trips, points and the
+ * forest work as usual; the guest can later add an email or Google to the
+ * same account and keep everything. Requires "Allow anonymous sign-ins" in
+ * Supabase › Authentication.
+ */
+export async function signInAsGuest(): Promise<void> {
+  const { error } = await supabase.auth.signInAnonymously();
+  if (error) throw error;
+}
+
+/** True for a guest (anonymous) session. */
+export function isGuestSession(session: Session | null | undefined): boolean {
+  return session?.user?.is_anonymous === true;
+}
+
+/**
+ * Turn the guest account into a full one with email + password. Supabase
+ * sends a confirmation email; the account (and its data) stays the same.
+ */
+export async function upgradeGuestWithEmail(email: string, password: string, fullName: string): Promise<void> {
+  const { error } = await supabase.auth.updateUser({
+    email: email.trim(),
+    password,
+    data: fullName.trim() ? { full_name: fullName.trim() } : undefined,
+  });
+  if (error) throw error;
+}
+
+/** Link Google / Apple to the guest account (keeps the same user id). */
+export async function linkGuestWithProvider(provider: Provider): Promise<void> {
+  if (Platform.OS === "web") {
+    const { error } = await supabase.auth.linkIdentity({ provider, options: { redirectTo } });
+    if (error) throw error;
+    return;
+  }
+  const { data, error } = await supabase.auth.linkIdentity({
+    provider,
+    options: { redirectTo, skipBrowserRedirect: true },
+  });
+  if (error) throw error;
+  if (!data?.url) throw new Error("URL d'authentification introuvable.");
+  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+  if (result.type === "success") {
+    await createSessionFromUrl(result.url);
+  } else if (result.type === "cancel" || result.type === "dismiss") {
+    throw new Error("Connexion annulée.");
+  }
+}
+
 /** Send a password-reset email (the link opens the app via its scheme). */
 export async function requestPasswordReset(email: string): Promise<void> {
   const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo });
@@ -126,6 +176,12 @@ export async function signOut(): Promise<void> {
 export function authErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   const msg = raw.toLowerCase();
+  if (msg.includes("anonymous sign-ins are disabled") || msg.includes("anonymous_provider_disabled"))
+    return "Le mode invité n'est pas encore activé : Supabase › Authentication › Sign In / Providers › « Allow anonymous sign-ins ».";
+  if (msg.includes("manual linking") || msg.includes("identity_linking"))
+    return "La liaison Google n'est pas activée : Supabase › Authentication › « Allow manual linking ». Utilisez l'email en attendant.";
+  if (msg.includes("identity is already linked") || msg.includes("identity_already_exists"))
+    return "Ce compte Google est déjà utilisé par un autre compte Vexto. Connectez-vous avec lui (les données invité ne seront pas reprises).";
   if (msg.includes("invalid login")) return "Email ou mot de passe incorrect.";
   if (msg.includes("email not confirmed"))
     return "Confirmez d'abord votre adresse via l'email reçu à l'inscription.";

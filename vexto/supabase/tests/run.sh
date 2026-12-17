@@ -33,3 +33,4 @@ SEED="$(mktemp)"
 node scripts/import-gtfs.mjs --network=divia --file supabase/tests/fixtures/divia_gtfs.zip --out "$SEED" >/dev/null
 "${T[@]}" -v seed="$SEED" -f supabase/tests/gtfs.test.sql | grep -E "ok |PASSED" || true
 rm -f "$SEED"
+"${T[@]}" -f supabase/tests/guest.test.sql | grep -E "ok |PASSED" || true
