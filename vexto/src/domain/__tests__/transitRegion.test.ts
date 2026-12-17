@@ -5,7 +5,7 @@ describe("transit regions", () => {
   it("picks the network from coordinates", () => {
     expect(regionAt([2.3522, 48.8566])).toBe("idfm"); // Paris
     expect(regionAt([2.0, 48.8])).toBe("idfm"); // Versailles area
-    expect(regionAt([5.0415, 47.3220])).toBe("sncf"); // Dijon
+    expect(regionAt([5.0415, 47.3220])).toBe("divia"); // Dijon
     expect(regionAt([4.8357, 45.764])).toBe("sncf"); // Lyon
     expect(regionAt([5.37, 43.29])).toBe("sncf"); // Marseille
   });
@@ -19,6 +19,8 @@ describe("transit regions", () => {
   it("round-trips ids and defaults legacy ids to IDFM", () => {
     expect(untagId("sncf|line:SNCF:TER")).toEqual({ region: "sncf", id: "line:SNCF:TER" });
     expect(untagId("dijon|x")).toEqual({ region: "idfm", id: "dijon|x" });
+    expect(tagId("divia", "n:foch gare")).toBe("divia|n:foch gare");
+    expect(untagId("divia|SA:DARCY")).toEqual({ region: "divia", id: "SA:DARCY" });
     expect(untagId("stop_area:IDFM:71264")).toEqual({ region: "idfm", id: "stop_area:IDFM:71264" });
     expect(untagId("bogus|x")).toEqual({ region: "idfm", id: "bogus|x" });
   });

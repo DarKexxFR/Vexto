@@ -10,12 +10,14 @@ import { Banner, Chip, ProgressBar, ScreenHeader, SectionHeader } from "@/compon
 import { DEMO_REWARDS } from "@/constants/sampleData";
 import { formatInt, formatRelativeDay } from "@/domain/format";
 import { useUserStats } from "@/hooks/useUserStats";
+import { isGuestSession } from "@/lib/auth";
 import { confirmAsync } from "@/lib/dialogs";
 import { friendlyError } from "@/lib/errors";
 import { haptic } from "@/lib/haptics";
 import { listRedemptions, listRewards, redeemReward, type Redemption, type Reward } from "@/lib/rewards";
 import { copyText } from "@/lib/share";
 import { refreshProfile } from "@/lib/sync";
+import { useAppNavigation } from "@/navigation/types";
 import { useAppStore } from "@/store/useAppStore";
 import { avatarColor, colors } from "@/theme/colors";
 
@@ -84,7 +86,19 @@ export function RewardsScreen() {
     setRefreshing(false);
   };
 
+  const navigation = useAppNavigation();
+  const guest = isGuestSession(session);
+
   const redeem = async (item: CatalogItem) => {
+    if (guest) {
+      const go = await confirmAsync(
+        "Créez votre compte",
+        "Les bons de réduction sont réservés aux comptes. Créez le vôtre en 1 minute : vous gardez tous vos points.",
+        "Créer mon compte",
+      );
+      if (go) navigation.navigate("Profile");
+      return;
+    }
     const ok = await confirmAsync(
       `Échanger ${formatInt(item.cost)} crédits ?`,
       `${item.brand} — ${item.title}`,
@@ -121,6 +135,15 @@ export function RewardsScreen() {
   return (
     <ScreenContainer onRefresh={() => void onRefresh()} refreshing={refreshing}>
       <ScreenHeader title="Récompenses" subtitle="Vos trajets verts valent de vrais avantages." right={<HeaderAvatar />} />
+      {guest ? (
+        <Banner
+          tone="info"
+          title="Mode invité"
+          message="Vous gagnez des crédits normalement. Créez votre compte pour les échanger contre des bons."
+          actionLabel="Créer mon compte"
+          onAction={() => navigation.navigate("Profile")}
+        />
+      ) : null}
 
       <LinearGradient
         colors={[colors.forest, colors.forestSoft]}

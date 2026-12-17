@@ -9,7 +9,8 @@ import { Avatar, Chip, ProgressBar, ScreenHeader, SectionHeader } from "@/compon
 import { formatCo2, formatInt, formatMonthYear, pluralize } from "@/domain/format";
 import { shortPlaceLabel } from "@/domain/places";
 import { useUserStats } from "@/hooks/useUserStats";
-import { authErrorMessage, signOut } from "@/lib/auth";
+import { GuestUpgradeCard } from "@/components/GuestUpgradeCard";
+import { authErrorMessage, isGuestSession, signOut } from "@/lib/auth";
 import { appVersion } from "@/lib/config";
 import { confirmAsync, notify } from "@/lib/dialogs";
 import { friendlyError } from "@/lib/errors";
@@ -94,9 +95,10 @@ export function ProfileScreen() {
   const [signingOut, setSigningOut] = useState(false);
 
   const userId = session?.user.id ?? "";
+  const guest = isGuestSession(session);
   const displayName =
-    profile?.full_name ?? (session?.user.user_metadata?.full_name as string | undefined) ?? "Vextonaute";
-  const email = session?.user.email ?? "";
+    profile?.full_name ?? (session?.user.user_metadata?.full_name as string | undefined) ?? (guest ? "Invité" : "Vextonaute");
+  const email = guest ? "Compte invité · sur cet appareil" : (session?.user.email ?? "");
   const memberSince = profile?.created_at ? formatMonthYear(new Date(profile.created_at)) : null;
   const myCode = userId ? friendCode(userId) : "";
   const { level, summary, streak, co2Kg } = stats;
@@ -121,7 +123,14 @@ export function ProfileScreen() {
   };
 
   const handleSignOut = async () => {
-    const ok = await confirmAsync("Déconnexion", "Voulez-vous vraiment vous déconnecter ?", "Se déconnecter", true);
+    const ok = guest
+      ? await confirmAsync(
+          "Quitter le mode invité ?",
+          "Sans compte, vos trajets, vos points et votre forêt seront perdus définitivement. Créez d'abord votre compte pour les garder.",
+          "Tout effacer et quitter",
+          true,
+        )
+      : await confirmAsync("Déconnexion", "Voulez-vous vraiment vous déconnecter ?", "Se déconnecter", true);
     if (!ok) return;
     setSigningOut(true);
     try {
@@ -159,7 +168,7 @@ export function ProfileScreen() {
         ) : (
           <Pressable
             onPress={() => {
-              setNameDraft(displayName === "Vextonaute" ? "" : displayName);
+              setNameDraft(displayName === "Vextonaute" || displayName === "Invité" ? "" : displayName);
               setEditing(true);
             }}
             accessibilityRole="button"
@@ -173,6 +182,8 @@ export function ProfileScreen() {
         <Text className="mt-0.5 text-sm text-muted">{email}</Text>
         {memberSince ? <Text className="text-xs text-faint">Membre depuis {memberSince}</Text> : null}
       </View>
+
+      {guest ? <GuestUpgradeCard /> : null}
 
       {/* Level */}
       <Card className="mb-4">
@@ -323,7 +334,7 @@ export function ProfileScreen() {
 
       <View className="mb-3">
         <Button
-          label="Se déconnecter"
+          label={guest ? "Quitter le mode invité" : "Se déconnecter"}
           variant="danger"
           icon="log-out-outline"
           onPress={() => void handleSignOut()}

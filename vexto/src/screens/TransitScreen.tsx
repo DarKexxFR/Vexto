@@ -29,9 +29,22 @@ import { fetchVelibStations } from "@/lib/velib";
 import { usePrefsStore } from "@/store/usePrefsStore";
 import { colors } from "@/theme/colors";
 
+const SEARCH_HINT: Record<TransitRegion, string> = {
+  idfm: "Ligne ou arrêt (RER B, 38, Châtelet…)",
+  divia: "Ligne ou arrêt (T1, L3, Darcy…)",
+  sncf: "Gare ou ligne (Lyon Part-Dieu, TER…)",
+};
+
+const DATA_CREDIT: Record<TransitRegion, string> = {
+  idfm: "Données Île-de-France Mobilités (PRIM)",
+  divia: "Données DiviaMobilités · Dijon Métropole (open data, ODbL)",
+  sncf: "Données SNCF",
+};
+
 const QUICK_SEARCHES: Record<TransitRegion, string[]> = {
   idfm: ["RER A", "RER B", "RER C", "RER D", "Métro 1", "Métro 4", "Métro 14", "T3a", "Bus 38"],
   sncf: ["TER", "TGV", "Intercités", "Gare"],
+  divia: ["T1", "T2", "L3", "L5", "Darcy", "Gare"],
 };
 
 type NearbyStatus = "idle" | "loading" | "ready" | "needs-location" | "error";
@@ -184,7 +197,7 @@ export function TransitScreen() {
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Ligne ou arrêt (RER B, 38, Châtelet…)"
+          placeholder={SEARCH_HINT[region]}
           placeholderTextColor={colors.faint}
           autoCorrect={false}
           returnKeyType="search"
@@ -350,7 +363,7 @@ export function TransitScreen() {
           ) : null}
 
           <Text className="mt-4 text-center text-[11px] text-faint">
-            Données Île-de-France Mobilités (PRIM) · 📡 = horaire en temps réel
+            {DATA_CREDIT[region]} · 📡 = horaire en temps réel
           </Text>
         </>
       )}

@@ -32,6 +32,7 @@ export const MIGRATION_HINT =
 
 const KNOWN_MESSAGES: Record<string, string> = {
   insufficient_points: "Vous n'avez pas encore assez de crédits pour cette récompense.",
+  account_required: "Créez votre compte (gratuit) pour échanger vos crédits : Profil › Créer mon compte. Vous gardez tous vos points.",
   reward_unavailable: "Cette récompense n'est plus disponible.",
   reward_expired: "Cette offre a expiré.",
   profile_not_found: "Profil introuvable, reconnectez-vous.",
