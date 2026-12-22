@@ -43,6 +43,7 @@ const REGION_INFO: Record<TransitRegion, { name: string; secret: string; site: s
   idfm: { name: "Île-de-France Mobilités (PRIM)", secret: "PRIM_API_KEY", site: "prim.iledefrance-mobilites.fr" },
   sncf: { name: "SNCF", secret: "SNCF_API_KEY", site: "numerique.sncf.com" },
   divia: { name: "Divia", secret: "", site: "transport.data.gouv.fr" },
+  gtfs: { name: "du réseau local", secret: "", site: "transport.data.gouv.fr" },
 };
 
 export class TransitError extends Error {
@@ -73,7 +74,7 @@ const MESSAGES: Record<TransitErrorCode, string> = {
   quota: "Quota de requêtes PRIM atteint pour le moment. Réessayez dans quelques minutes.",
   network: "Pas de connexion internet. Réessayez dans un instant.",
   not_imported:
-    "Réseau Divia pas encore importé : appliquez la migration 0008 puis lancez « node scripts/import-gtfs.mjs --network=divia » (voir README).",
+    "Réseaux locaux pas encore importés : appliquez les migrations 0008 et 0010 puis lancez l'import (« node scripts/import-gtfs.mjs --all --upload » ou le workflow GitHub « Import GTFS », voir README).",
   unreachable:
     "Le service d'horaires ne répond pas. Le plus souvent, la fonction Supabase « transit » n'est pas encore déployée (voir README, étape 2).",
   unknown: "Service d'horaires momentanément indisponible.",
@@ -119,7 +120,7 @@ async function invoke<T>(body: Record<string, unknown>): Promise<T> {
   throw new TransitError("unknown", error instanceof Error ? error.message : String(error));
 }
 
-type Tagged = { vexto_region?: string };
+type Tagged = { vexto_region?: string; vexto_network?: string };
 const regionOf = (raw: Tagged | null | undefined): TransitRegion =>
   isRegion(raw?.vexto_region) ? raw.vexto_region : "idfm";
 
@@ -146,9 +147,22 @@ export async function fetchJourneys(from: LngLat, to: LngLat, when?: Date, count
   }));
 }
 
-export async function fetchNearbyStops(at: LngLat, distanceM?: number): Promise<StopAreaSummary[]> {
+export interface NearbyResult {
+  stops: StopAreaSummary[];
+  /** Source the server used: idfm, gtfs (local network) or sncf. */
+  region: TransitRegion;
+  /** Local network name (e.g. "Tisséo") when region is gtfs. */
+  networkName: string | null;
+}
+
+export async function fetchNearby(at: LngLat, distanceM?: number): Promise<NearbyResult> {
   const raw = await invoke<NvPlacesNearbyResponse & Tagged>({ action: "nearby", at, distance: distanceM });
-  return tagStops(parseNearby(raw), regionOf(raw));
+  const region = regionOf(raw);
+  return { stops: tagStops(parseNearby(raw), region), region, networkName: raw?.vexto_network ?? null };
+}
+
+export async function fetchNearbyStops(at: LngLat, distanceM?: number): Promise<StopAreaSummary[]> {
+  return (await fetchNearby(at, distanceM)).stops;
 }
 
 export async function fetchDepartures(stopAreaId: string): Promise<DepartureGroup[]> {
