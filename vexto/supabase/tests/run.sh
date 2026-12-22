@@ -29,8 +29,10 @@ node scripts/import-idfm-lines.mjs --file supabase/tests/fixtures/idfm_lines.geo
 "${T[@]}" -v seed="$SEED" -f supabase/tests/idfm.test.sql | grep -E "ok |PASSED" || true
 rm -f "$SEED"
 
-SEED="$(mktemp)"
-node scripts/import-gtfs.mjs --network=divia --file supabase/tests/fixtures/divia_gtfs.zip --out "$SEED" >/dev/null
-"${T[@]}" -v seed="$SEED" -f supabase/tests/gtfs.test.sql | grep -E "ok |PASSED" || true
-rm -f "$SEED"
+SEED_DIR="$(mktemp -d)"
+node scripts/import-gtfs.mjs --network=divia --file supabase/tests/fixtures/divia_gtfs.zip --out-dir "$SEED_DIR" >/dev/null
+node scripts/import-gtfs.mjs --network=tisseo --file supabase/tests/fixtures/toulouse_gtfs.zip --rt=https://rt.example/tisseo --out-dir "$SEED_DIR" >/dev/null
+"${T[@]}" -v seed="$SEED_DIR/divia.sql" -f supabase/tests/gtfs.test.sql | grep -E "ok |PASSED" || true
+"${T[@]}" -v seed="$SEED_DIR/tisseo.sql" -f supabase/tests/gtfs_all.test.sql | grep -E "ok |PASSED" || true
+rm -rf "$SEED_DIR"
 "${T[@]}" -f supabase/tests/guest.test.sql | grep -E "ok |PASSED" || true

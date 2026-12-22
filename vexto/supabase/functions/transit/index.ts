@@ -4,22 +4,22 @@
 //
 //   idfm   Île-de-France (RATP, SNCF Transilien/RER, Optile…) — IDFM PRIM
 //          secret PRIM_API_KEY
-//   divia  Dijon Métropole (Divia bus & tram) — official open data: stops and
-//          lines imported in the database (scripts/import-gtfs.mjs, migration
-//          0008), next departures and alerts read live from the GTFS-RT feed.
-//          No key. Journeys around Dijon still go through SNCF.
+//   gtfs   Every other French network publishing open real-time data (Divia,
+//          Tisséo, TCL, TBM…): stops and lines imported in the database
+//          (scripts/import-gtfs.mjs --all, migrations 0008/0010), departures
+//          and alerts read live from each network's GTFS-RT feeds. No key.
+//          Journeys outside Île-de-France still go through SNCF.
 //   sncf   Everywhere else in France: TER, Intercités, TGV… — api.sncf.com
 //          secret SNCF_API_KEY
 //
 // Deploy:   npx supabase functions deploy transit   (or paste in the dashboard)
-// Optional: PRIM_NAVITIA_BASE, SNCF_NAVITIA_BASE, DIVIA_GTFS_RT_URL,
-//           DIVIA_GTFS_RT_ALERTS_URL
+// Optional: PRIM_NAVITIA_BASE, SNCF_NAVITIA_BASE
 //
 // Only signed-in users can call it (Supabase verifies the JWT by default).
 // Responses are cached in memory to spare the providers' quotas.
 
 type NavRegion = "idfm" | "sncf";
-type Region = NavRegion | "divia";
+type Region = NavRegion | "gtfs" | "divia";
 
 interface Provider {
   base: string;
@@ -44,7 +44,7 @@ const PROVIDERS: Record<NavRegion, Provider> = {
   },
 };
 const REGIONS: NavRegion[] = ["idfm", "sncf"];
-const isRegion = (r: unknown): r is Region => r === "idfm" || r === "sncf" || r === "divia";
+const isRegion = (r: unknown): r is Region => r === "idfm" || r === "sncf" || r === "gtfs" || r === "divia";
 
 /** Journey planner for a point: Île-de-France network, else national rail. */
 function regionAt(lon: number, lat: number): NavRegion {
@@ -52,11 +52,7 @@ function regionAt(lon: number, lat: number): NavRegion {
   return "sncf";
 }
 
-/** Local network for stops / departures around a point. */
-function localRegionAt(lon: number, lat: number): Region {
-  if (lon >= 4.85 && lon <= 5.25 && lat >= 47.2 && lat <= 47.45) return "divia";
-  return regionAt(lon, lat);
-}
+
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -308,12 +304,22 @@ export function decodeFeed(buf: Uint8Array): { tripUpdates: RtTripUpdate[]; aler
   return { tripUpdates, alerts };
 }
 
-// --- Divia (Dijon): database + GTFS-RT → Navitia-shaped answers --------------------------------
+// --- Local networks (open data): database + GTFS-RT → Navitia-shaped answers ----------------------
+//
+// Every French network imported by scripts/import-gtfs.mjs (migrations 0008 and
+// 0010). Ids sent to the app are "<network>|<id>" (region "gtfs"); the older
+// region "divia" means network "divia" with a bare id.
 
-const DIVIA = "divia";
-const DIVIA_RT_URL = env("DIVIA_GTFS_RT_URL") || "https://proxy.transport.data.gouv.fr/resource/divia-dijon-gtfs-rt-trip-update";
-const DIVIA_ALERTS_URL = env("DIVIA_GTFS_RT_ALERTS_URL");
-const LOCAL_ID_RE = /^[^\u0000-\u001f]{1,120}$/;
+const LOCAL_ID_RE = /^[^\u0000-\u001f]{1,160}$/;
+
+/** "<network>|<id>" (region gtfs) or a bare Divia id (legacy region divia). */
+function splitLocal(region: Region, raw: string): { network: string; id: string } | null {
+  if (!LOCAL_ID_RE.test(raw ?? "")) return null;
+  if (region === "divia") return { network: "divia", id: raw };
+  const bar = raw.indexOf("|");
+  if (bar <= 0 || bar === raw.length - 1) return null;
+  return { network: raw.slice(0, bar), id: raw.slice(bar + 1) };
+}
 
 /** Unix seconds → Navitia local datetime "YYYYMMDDTHHMMSS" (Europe/Paris). */
 export function navitiaParis(unix: number): string {
@@ -326,23 +332,38 @@ export function navitiaParis(unix: number): string {
   return `${parts.year}${parts.month}${parts.day}T${parts.hour === "24" ? "00" : parts.hour}${parts.minute}${parts.second}`;
 }
 
-const ROUTE_TYPE_LABEL: Record<number, string> = { 0: "Tramway", 1: "Métro", 2: "Train", 3: "Bus", 4: "Ferry", 5: "Funiculaire", 6: "Téléphérique", 7: "Funiculaire" };
+// Basic GTFS route types plus the extended ones (100 rail, 400 metro, 700 bus, 900 tram…).
+function routeTypeLabel(t: number | undefined): string {
+  const v = t ?? 3;
+  if (v === 0 || (v >= 900 && v < 1000)) return "Tramway";
+  if (v === 1 || (v >= 400 && v < 500)) return "Métro";
+  if (v === 2 || (v >= 100 && v < 200)) return "Train";
+  if (v === 4 || (v >= 1000 && v < 1100) || v === 1200) return "Ferry";
+  if (v === 5 || v === 7 || v === 1400) return "Funiculaire";
+  if (v === 6 || v === 1300) return "Téléphérique";
+  if (v === 11 || v === 800) return "Trolleybus";
+  if (v >= 200 && v < 300) return "Car";
+  return "Bus";
+}
 const EFFECT: Record<number, string> = {
   1: "NO_SERVICE", 2: "REDUCED_SERVICE", 3: "SIGNIFICANT_DELAYS", 4: "DETOUR", 5: "ADDITIONAL_SERVICE",
   6: "MODIFIED_SERVICE", 7: "OTHER_EFFECT", 8: "UNKNOWN_EFFECT", 9: "STOP_MOVED",
 };
 
 interface RouteInfo { short_name: string | null; long_name: string | null; route_type: number; color: string | null; text_color: string | null }
+interface NetworkInfo { network: string; name: string; rt_urls: string[] }
 
-function navLine(id: string, r: RouteInfo | undefined) {
+const outId = (network: string, id: string) => `${network}|${id}`;
+
+function navLine(network: string, networkName: string, id: string, r: RouteInfo | undefined) {
   return {
-    id,
+    id: outId(network, id),
     name: r?.long_name ?? r?.short_name ?? id,
     code: r?.short_name ?? id,
     color: r?.color ?? undefined,
     text_color: r?.text_color ?? undefined,
-    commercial_mode: { name: ROUTE_TYPE_LABEL[r?.route_type ?? 3] ?? "Bus" },
-    network: { name: "Divia" },
+    commercial_mode: { name: routeTypeLabel(r?.route_type) },
+    network: { name: networkName },
   };
 }
 
@@ -371,7 +392,7 @@ async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Pr
   if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
   const value = await load();
   memo.set(key, { at: Date.now(), value });
-  if (memo.size > 500) memo.delete(memo.keys().next().value as string);
+  if (memo.size > 2000) memo.delete(memo.keys().next().value as string);
   return value;
 }
 
@@ -383,18 +404,25 @@ async function feed(url: string): Promise<{ tripUpdates: RtTripUpdate[]; alerts:
   });
 }
 
-function alertsToDisruptions(alerts: RtAlert[], now: number) {
+async function networkInfo(req: Request, network: string): Promise<NetworkInfo> {
+  return await cached(`net:${network}`, 3_600_000, async () => {
+    const n = await rpc<NetworkInfo | null>(req, "gtfs_network", { p_network: network });
+    return n ?? { network, name: network, rt_urls: [] };
+  });
+}
+
+function alertsToDisruptions(network: string, alerts: RtAlert[], now: number) {
   return alerts
     .filter((a) => (a.start === null || a.start <= now) && (a.end === null || a.end >= now) && (a.header || a.description))
     .map((a) => ({
-      id: `divia-${a.id}`,
+      id: `${network}-${a.id}`,
       status: "active",
       severity: { effect: EFFECT[a.effect] ?? "UNKNOWN_EFFECT" },
       messages: [
         ...(a.header ? [{ text: a.header, channel: { types: ["title"] } }] : []),
         ...(a.description ? [{ text: a.description, channel: { types: ["web"] } }] : []),
       ],
-      impacted_objects: a.routeIds.map((id) => ({ pt_object: { id, embedded_type: "line" } })),
+      impacted_objects: a.routeIds.map((id) => ({ pt_object: { id: outId(network, id), embedded_type: "line" } })),
       application_periods: [{
         begin: a.start ? navitiaParis(a.start) : undefined,
         end: a.end ? navitiaParis(a.end) : undefined,
@@ -402,47 +430,57 @@ function alertsToDisruptions(alerts: RtAlert[], now: number) {
     }));
 }
 
-/** Next departures of a stop area from the live GTFS-RT feed, Navitia-shaped. */
-export async function diviaDepartures(req: Request, areaId: string, count: number) {
-  const stopIds = new Set(
-    await cached(`area:${areaId}`, 3_600_000, () => rpc<string[]>(req, "gtfs_area_stops", { p_network: DIVIA, p_area_id: areaId })),
-  );
-  const routes = await cached("routes", 3_600_000, () => rpc<Record<string, RouteInfo>>(req, "gtfs_routes_info", { p_network: DIVIA }));
-  const rt = await feed(DIVIA_RT_URL);
-  const extraAlerts = DIVIA_ALERTS_URL ? (await feed(DIVIA_ALERTS_URL).catch(() => ({ alerts: [] as RtAlert[] }))).alerts : [];
+/** Next departures of a stop area from the network's live GTFS-RT feeds, Navitia-shaped. */
+export async function gtfsDepartures(req: Request, network: string, areaId: string, count: number) {
+  const [stopList, routes, net] = await Promise.all([
+    cached(`area:${network}:${areaId}`, 3_600_000, () => rpc<string[]>(req, "gtfs_area_stops", { p_network: network, p_area_id: areaId })),
+    cached(`routes:${network}`, 3_600_000, () => rpc<Record<string, RouteInfo>>(req, "gtfs_routes_info", { p_network: network })),
+    networkInfo(req, network),
+  ]);
+  const stopIds = new Set(stopList);
+  const feeds = await Promise.allSettled(net.rt_urls.map((u) => feed(u)));
+  const ok = feeds.flatMap((f) => (f.status === "fulfilled" ? [f.value] : []));
   const now = Math.floor(Date.now() / 1000);
 
   const hits: { routeId: string; time: number; delay: number | null; terminus: string | null }[] = [];
-  for (const tu of rt.tripUpdates) {
-    if (!tu.routeId) continue;
-    const last = [...tu.stops].reverse().find((s) => s.stopId && !s.skipped)?.stopId ?? null;
-    for (const s of tu.stops) {
-      if (!s.stopId || !stopIds.has(s.stopId) || s.skipped || s.time === null) continue;
-      if (s.stopId === last) continue; // terminus: nothing departs from here on this trip
-      if (s.time < now - 60 || s.time > now + 3 * 3600) continue;
-      hits.push({ routeId: tu.routeId, time: s.time, delay: s.delay, terminus: last });
+  const seen = new Set<string>();
+  for (const rt of ok) {
+    for (const tu of rt.tripUpdates) {
+      if (!tu.routeId) continue;
+      const last = [...tu.stops].reverse().find((s) => s.stopId && !s.skipped)?.stopId ?? null;
+      for (const s of tu.stops) {
+        if (!s.stopId || !stopIds.has(s.stopId) || s.skipped || s.time === null) continue;
+        if (s.stopId === last) continue; // terminus: nothing departs from here on this trip
+        if (s.time < now - 60 || s.time > now + 3 * 3600) continue;
+        const key = `${tu.tripId ?? ""}|${s.stopId}|${s.time}`;
+        if (seen.has(key)) continue; // same trip in two feeds
+        seen.add(key);
+        hits.push({ routeId: tu.routeId, time: s.time, delay: s.delay, terminus: last });
+      }
     }
   }
   hits.sort((a, b) => a.time - b.time);
   const kept = hits.slice(0, count);
   const termini = [...new Set(kept.map((h) => h.terminus).filter((t): t is string => Boolean(t)))];
   const names = termini.length
-    ? await rpc<Record<string, string>>(req, "gtfs_stop_names", { p_network: DIVIA, p_ids: termini })
+    ? await rpc<Record<string, string>>(req, "gtfs_stop_names", { p_network: network, p_ids: termini })
     : {};
 
   return {
-    vexto_region: DIVIA,
+    vexto_region: "gtfs",
+    vexto_network: net.name,
+    vexto_realtime: ok.length > 0,
     departures: kept.map((h) => {
       const r = routes[h.routeId];
       return {
         display_informations: {
-          commercial_mode: ROUTE_TYPE_LABEL[r?.route_type ?? 3] ?? "Bus",
-          network: "Divia",
+          commercial_mode: routeTypeLabel(r?.route_type),
+          network: net.name,
           code: r?.short_name ?? h.routeId,
           color: r?.color ?? undefined,
           text_color: r?.text_color ?? undefined,
           direction: (h.terminus && names[h.terminus]) || "",
-          links: [{ type: "line", id: h.routeId }],
+          links: [{ type: "line", id: outId(network, h.routeId) }],
         },
         stop_date_time: {
           departure_date_time: navitiaParis(h.time),
@@ -451,55 +489,65 @@ export async function diviaDepartures(req: Request, areaId: string, count: numbe
         },
       };
     }),
-    disruptions: alertsToDisruptions([...rt.alerts, ...extraAlerts], now),
+    disruptions: ok.flatMap((rt) => alertsToDisruptions(network, rt.alerts, now)),
   };
 }
 
-async function diviaNearby(req: Request, at: LngLat, radius: number) {
-  const areas = await rpc<{ id: string; name: string; lon: number; lat: number; distance: number }[]>(
-    req, "gtfs_nearby", { p_network: DIVIA, p_lon: at[0], p_lat: at[1], p_radius: radius },
+/** Stop areas of every imported network around a point (null when none). */
+async function gtfsNearby(req: Request, at: LngLat, radius: number) {
+  const areas = await rpc<{ network: string; id: string; name: string; lon: number; lat: number; distance: number }[]>(
+    req, "gtfs_nearby_any", { p_lon: at[0], p_lat: at[1], p_radius: radius },
   );
+  if (!areas.length) return null;
+  const net = await networkInfo(req, areas[0].network).catch(() => null);
   return {
-    vexto_region: DIVIA,
+    vexto_region: "gtfs",
+    vexto_network: net?.name ?? areas[0].network,
     places_nearby: areas.map((a) => ({
       embedded_type: "stop_area",
-      id: a.id,
+      id: outId(a.network, a.id),
       distance: String(Math.round(a.distance)),
-      stop_area: { id: a.id, name: a.name, coord: { lon: String(a.lon), lat: String(a.lat) } },
+      stop_area: { id: outId(a.network, a.id), name: a.name, coord: { lon: String(a.lon), lat: String(a.lat) } },
     })),
   };
 }
 
-async function diviaSearch(req: Request, q: string) {
-  const res = await rpc<{ lines: (RouteInfo & { id: string })[]; areas: { id: string; name: string; lon: number; lat: number }[] }>(
-    req, "gtfs_search", { p_network: DIVIA, p_q: q },
-  );
-  return {
-    pt_objects: [
-      ...res.lines.map((l) => ({ embedded_type: "line", id: l.id, name: l.long_name ?? l.short_name, line: navLine(l.id, l) })),
-      ...res.areas.map((a) => ({
-        embedded_type: "stop_area",
-        id: a.id,
-        name: a.name,
-        stop_area: { id: a.id, name: a.name, coord: { lon: String(a.lon), lat: String(a.lat) } },
-      })),
-    ],
-  };
+/** Lines and stops of the networks around a point, as Navitia pt_objects. */
+async function gtfsSearch(req: Request, near: LngLat, q: string) {
+  const res = await rpc<{
+    network: string;
+    name: string;
+    lines: (RouteInfo & { id: string })[];
+    areas: { id: string; name: string; lon: number; lat: number }[];
+  }[]>(req, "gtfs_search_near", { p_lon: near[0], p_lat: near[1], p_q: q });
+  const objects = res.flatMap((n) => [
+    ...n.lines.map((l) => ({ embedded_type: "line", id: outId(n.network, l.id), name: l.long_name ?? l.short_name, line: navLine(n.network, n.name, l.id, l) })),
+    ...n.areas.map((a) => ({
+      embedded_type: "stop_area",
+      id: outId(n.network, a.id),
+      name: a.name,
+      stop_area: { id: outId(n.network, a.id), name: a.name, coord: { lon: String(a.lon), lat: String(a.lat) } },
+    })),
+  ]);
+  return objects.length ? { pt_objects: objects } : null;
 }
 
-async function diviaLine(req: Request, routeId: string) {
-  const res = await rpc<{ route: RouteInfo & { id: string; shape: unknown }; stops: { id: string; name: string; lon: number; lat: number }[] } | null>(
-    req, "gtfs_line", { p_network: DIVIA, p_route_id: routeId },
-  );
-  if (!res) return { line: { lines: [] }, stops: { stop_areas: [] }, vexto_region: DIVIA };
+async function gtfsLine(req: Request, network: string, routeId: string) {
+  const [res, net] = await Promise.all([
+    rpc<{ route: RouteInfo & { id: string; shape: unknown }; stops: { id: string; name: string; lon: number; lat: number }[] } | null>(
+      req, "gtfs_line", { p_network: network, p_route_id: routeId },
+    ),
+    networkInfo(req, network).catch(() => ({ network, name: network, rt_urls: [] })),
+  ]);
+  if (!res) return { line: { lines: [] }, stops: { stop_areas: [] }, vexto_region: "gtfs" };
   const seen = new Set<string>();
   return {
-    vexto_region: DIVIA,
-    line: { lines: [{ ...navLine(res.route.id, res.route), geojson: res.route.shape ?? undefined }] },
+    vexto_region: "gtfs",
+    line: { lines: [{ ...navLine(network, net.name, res.route.id, res.route), geojson: res.route.shape ?? undefined }] },
     stops: {
       stop_areas: res.stops
         .filter((s) => (seen.has(s.id) ? false : (seen.add(s.id), true)))
-        .map((s) => ({ id: s.id, name: s.name, coord: { lon: String(s.lon), lat: String(s.lat) } })),
+        .map((s) => ({ id: outId(network, s.id), name: s.name, coord: { lon: String(s.lon), lat: String(s.lat) } })),
     },
   };
 }
@@ -540,8 +588,16 @@ Deno.serve(async (req) => {
       case "nearby": {
         const at = lngLat(body.at);
         if (!at) return json({ error: "bad_request" }, 400);
-        const region = localRegionAt(at[0], at[1]);
-        if (region === "divia") return json(await diviaNearby(req, at, clampInt(body.distance, 100, 1500, 600)));
+        const region = regionAt(at[0], at[1]);
+        if (region === "sncf") {
+          // Outside Île-de-France: the local network around the user first, if imported.
+          const local = await gtfsNearby(req, at, clampInt(body.distance, 100, 1500, 600)).catch((e) => {
+            if (!PROVIDERS.sncf.key) throw e;
+            return null;
+          });
+          if (local) return json(local);
+          if (!PROVIDERS.sncf.key) return json({ vexto_region: "gtfs", places_nearby: [] });
+        }
         if (!PROVIDERS[region].key) return keyMissing(region);
         // Train stations are sparser than metro / bus stops: look further.
         const distance = clampInt(body.distance, 100, region === "sncf" ? 5000 : 1500, region === "sncf" ? 3000 : 600);
@@ -553,9 +609,10 @@ Deno.serve(async (req) => {
       case "departures": {
         const region: Region = isRegion(body.region) ? body.region : "idfm";
         const count = clampInt(body.count, 5, 60, 40);
-        if (region === "divia") {
-          if (!LOCAL_ID_RE.test(body.stopAreaId ?? "")) return json({ error: "bad_request" }, 400);
-          return json(await diviaDepartures(req, body.stopAreaId, count));
+        if (region === "gtfs" || region === "divia") {
+          const local = splitLocal(region, body.stopAreaId);
+          if (!local) return json({ error: "bad_request" }, 400);
+          return json(await gtfsDepartures(req, local.network, local.id, count));
         }
         if (!ID_RE.test(body.stopAreaId ?? "")) return json({ error: "bad_request" }, 400);
         if (!PROVIDERS[region].key) return keyMissing(region);
@@ -573,14 +630,14 @@ Deno.serve(async (req) => {
         if (q.length < 2) return json({ results: [] });
         // The local network around the user (if any) plus national rail.
         const near = lngLat(body.near);
-        const local = near ? localRegionAt(near[0], near[1]) : "idfm";
-        const regions = [...new Set<NavRegion>([local === "divia" ? "sncf" : local, "sncf"])].filter((r) => PROVIDERS[r].key);
+        const local = near ? regionAt(near[0], near[1]) : "idfm";
+        const regions = [...new Set<NavRegion>([local, "sncf"])].filter((r) => PROVIDERS[r].key);
         const path = `pt_objects?q=${encodeURIComponent(q)}&type%5B%5D=line&type%5B%5D=stop_area&count=15`;
-        const [entries, divia] = await Promise.all([
+        const [entries, nearby] = await Promise.all([
           Promise.all(regions.map((r) => call(r, path, 3600))),
-          local === "divia" ? diviaSearch(req, q).catch(() => null) : Promise.resolve(null),
+          near && local === "sncf" ? gtfsSearch(req, near, q).catch(() => null) : Promise.resolve(null),
         ]);
-        const results: { region: Region; data: unknown }[] = divia ? [{ region: "divia", data: divia }] : [];
+        const results: { region: Region; data: unknown }[] = nearby ? [{ region: "gtfs", data: nearby }] : [];
         entries.forEach((e, i) => {
           if (e.status >= 400) return;
           try {
@@ -590,14 +647,15 @@ Deno.serve(async (req) => {
           }
         });
         if (results.length === 0 && entries[0]) return relay(entries[0], regions[0]);
-        if (results.length === 0 && regions.length === 0) return keyMissing("idfm");
+        if (results.length === 0 && regions.length === 0) return near && local === "sncf" ? json({ results: [] }) : keyMissing("idfm");
         return json({ results });
       }
       case "line": {
         const region: Region = isRegion(body.region) ? body.region : "idfm";
-        if (region === "divia") {
-          if (!LOCAL_ID_RE.test(body.lineId ?? "")) return json({ error: "bad_request" }, 400);
-          return json(await diviaLine(req, body.lineId));
+        if (region === "gtfs" || region === "divia") {
+          const local = splitLocal(region, body.lineId);
+          if (!local) return json({ error: "bad_request" }, 400);
+          return json(await gtfsLine(req, local.network, local.id));
         }
         if (!ID_RE.test(body.lineId ?? "")) return json({ error: "bad_request" }, 400);
         if (!PROVIDERS[region].key) return keyMissing(region);
@@ -617,8 +675,8 @@ Deno.serve(async (req) => {
         return json({ error: "unknown_action" }, 400);
     }
   } catch (e) {
-    // Divia tables / functions missing: migration 0008 or the GTFS import not done.
-    if (e instanceof DbError) return json({ error: "network_not_imported", region: "divia", message: e.message }, 503);
+    // Local network tables / functions missing: migrations 0008/0010 or the import not done.
+    if (e instanceof DbError) return json({ error: "network_not_imported", region: "gtfs", message: e.message }, 503);
     return json({ error: "proxy_failure", message: e instanceof Error ? e.message : String(e) }, 502);
   }
 });

@@ -10,7 +10,8 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "jest",
-    "gen:types": "echo 'Use Supabase MCP generate_typescript_types to refresh src/types/database.ts'"
+    "gen:types": "echo 'Use Supabase MCP generate_typescript_types to refresh src/types/database.ts'",
+    "test:scripts": "node --test scripts/__tests__/*.test.mjs"
   },
   "jest": {
     "preset": "jest-expo",

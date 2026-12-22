@@ -1,0 +1,57 @@
+name: Import GTFS (réseaux locaux)
+
+# Imports every French local network that publishes real-time open data
+# (transport.data.gouv.fr) into Supabase: stops, lines, simplified shapes and
+# GTFS-RT feeds. Weekly, so timetable changes are picked up automatically.
+# Needs the repository secrets SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+# (Supabase › Project Settings › API keys › secret key — never commit it).
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # every Monday 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Jeux de données à importer (slugs séparés par des virgules, vide = tous)"
+        required: false
+        default: ""
+      limit:
+        description: "Nombre maximum de réseaux (0 = sans limite)"
+        required: false
+        default: "0"
+
+concurrency:
+  group: import-gtfs
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: vexto
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::Ajoutez les secrets SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY (Settings › Secrets and variables › Actions)."
+            exit 1
+          fi
+      - name: Import
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          ARGS="--all --upload"
+          if [ -n "${{ github.event.inputs.only }}" ]; then ARGS="$ARGS --only=${{ github.event.inputs.only }}"; fi
+          if [ "${{ github.event.inputs.limit }}" != "" ] && [ "${{ github.event.inputs.limit }}" != "0" ]; then ARGS="$ARGS --limit=${{ github.event.inputs.limit }}"; fi
+          node scripts/import-gtfs.mjs $ARGS

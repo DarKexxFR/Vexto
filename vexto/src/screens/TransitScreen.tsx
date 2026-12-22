@@ -15,7 +15,7 @@ import { getKnownPosition, requestPosition } from "@/hooks/useCurrentLocation";
 import { haptic } from "@/lib/haptics";
 import {
   fetchDepartures,
-  fetchNearbyStops,
+  fetchNearby,
   isTransitSetupError,
   regionAt,
   searchTransit,
@@ -32,12 +32,14 @@ import { colors } from "@/theme/colors";
 const SEARCH_HINT: Record<TransitRegion, string> = {
   idfm: "Ligne ou arrêt (RER B, 38, Châtelet…)",
   divia: "Ligne ou arrêt (T1, L3, Darcy…)",
+  gtfs: "Ligne ou arrêt (tram A, ligne 12, Gare…)",
   sncf: "Gare ou ligne (Lyon Part-Dieu, TER…)",
 };
 
 const DATA_CREDIT: Record<TransitRegion, string> = {
   idfm: "Données Île-de-France Mobilités (PRIM)",
   divia: "Données DiviaMobilités · Dijon Métropole (open data, ODbL)",
+  gtfs: "Données ouvertes du réseau local (transport.data.gouv.fr)",
   sncf: "Données SNCF",
 };
 
@@ -45,6 +47,7 @@ const QUICK_SEARCHES: Record<TransitRegion, string[]> = {
   idfm: ["RER A", "RER B", "RER C", "RER D", "Métro 1", "Métro 4", "Métro 14", "T3a", "Bus 38"],
   sncf: ["TER", "TGV", "Intercités", "Gare"],
   divia: ["T1", "T2", "L3", "L5", "Darcy", "Gare"],
+  gtfs: ["Gare", "Centre", "Tram", "Ligne 1", "Hôtel de Ville"],
 };
 
 type NearbyStatus = "idle" | "loading" | "ready" | "needs-location" | "error";
@@ -88,6 +91,7 @@ export function TransitScreen() {
   // Last known position: Île-de-France network or SNCF for search.
   const lastPos = useRef<[number, number] | null>(null);
   const [region, setRegion] = useState<TransitRegion>("idfm");
+  const [networkName, setNetworkName] = useState<string | null>(null);
   const [velib, setVelib] = useState<BikeStation[] | null>(null);
   const [velibLoading, setVelibLoading] = useState(false);
   const [velibError, setVelibError] = useState<string | null>(null);
@@ -120,7 +124,9 @@ export function TransitScreen() {
     setRegion(regionAt(pos));
     void loadVelib(pos);
     try {
-      const stops = await fetchNearbyStops(pos);
+      const { stops, region: served, networkName: name } = await fetchNearby(pos);
+      if (served !== "idfm") setRegion(served === "sncf" ? "sncf" : "gtfs");
+      setNetworkName(name);
       setNearby(stops);
       setNearbyStatus("ready");
       setSetupError(null);
@@ -363,7 +369,7 @@ export function TransitScreen() {
           ) : null}
 
           <Text className="mt-4 text-center text-[11px] text-faint">
-            {DATA_CREDIT[region]} · 📡 = horaire en temps réel
+            {region === "gtfs" && networkName ? `Données ouvertes ${networkName} (transport.data.gouv.fr)` : DATA_CREDIT[region]} · 📡 = horaire en temps réel
           </Text>
         </>
       )}
